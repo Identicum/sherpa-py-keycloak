@@ -268,6 +268,7 @@ class SherpaKeycloakAdmin(KeycloakAdmin):
 
 	def sherpa_get_organization_id(self, organization_name=None, organization_alias=None):
 		""" Get an organization's internal keycloak id by name or alias.
+		Exactly one of organization_name or organization_alias must be provided.
 
 		:param organization_name: Organization name
 		:type organization_name: str
@@ -276,18 +277,16 @@ class SherpaKeycloakAdmin(KeycloakAdmin):
 
 		:returns: Organization's keycloak id, or None if not found
 		:rtype: str
+		:raises ValueError: if both or neither of organization_name and organization_alias are provided
 		"""
+		if (organization_name is None) == (organization_alias is None):
+			validators.raise_and_log(self.logger, ValueError, "Exactly one of organization_name or organization_alias must be provided. Received organization_name: {}, organization_alias: {}", organization_name, organization_alias)
 		if organization_name is not None:
-			query = {"name": organization_name}
-		elif organization_alias is not None:
-			query = {"alias": organization_alias}
-		else:
-			return None
-		organizations = self.get_organizations(query=query)
-		for organization in organizations:
-			if organization["name"] == organization_name or organization["alias"] == organization_alias:
-				return organization["id"]
-		return None
+			organizations = self.get_organizations(query={"search": organization_name, "exact": True})
+			return next((o["id"] for o in organizations if o["name"] == organization_name), None)
+		# The organizations endpoint cannot filter by alias, so fetch all and filter here
+		organizations = self.get_organizations()
+		return next((o["id"] for o in organizations if o.get("alias") == organization_alias), None)
 
 
 	# def sherpa_component_exists(self, component_id, parent, provider_type):
@@ -706,7 +705,10 @@ class SherpaKeycloakAdmin(KeycloakAdmin):
 				with open(temp_file) as json_file:
 					json_data = json.load(json_file)
 					self.logger.trace("Organization definition: {}", json_data)
-					organization_id = self.sherpa_get_organization_id(organization_name=json_data.get("name"), organization_alias=json_data.get("alias"))
+					if json_data.get("name") is not None:
+						organization_id = self.sherpa_get_organization_id(organization_name=json_data.get("name"))
+					else:
+						organization_id = self.sherpa_get_organization_id(organization_alias=json_data.get("alias"))
 					if organization_id is not None:
 						self.logger.debug("Organization '{}' already exists with internal id: {}. Updating...", json_data.get("name"), organization_id)
 						self.update_organization(organization_id, json_data)
